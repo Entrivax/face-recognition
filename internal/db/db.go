@@ -55,7 +55,7 @@ type BirthDate struct {
 }
 
 // PersonMeta is the optional descriptive metadata kept for a person and
-// consulted by the UI's details view. Everything is optional; a meta with no
+// consulted by the UI's details view and list filter. Everything is optional; a meta with no
 // content at all is stored as nil so records stay clean. It travels on the
 // Person record (same bbolt bucket / JSON interchange), which means a rescan
 // or photo change cannot lose it, a rename keeps it, and removing the person

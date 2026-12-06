@@ -129,8 +129,9 @@ web/                     the front-end: Preact + TypeScript, built by Vite
                          is saved at close (unmount) into the stage's
                          vault and restored on reopen (per-file, reset on
                          any new upload)
-      PeoplePanel.tsx    enrolled-people list, search (names + aliases, with
-                         aka hints), threshold slider, rescan
+      PeoplePanel.tsx    enrolled-people list, Fuse.js fuzzy search (all
+                         fields except thumb, with aka hints), threshold
+                         slider, rescan
       Modal.tsx          shared modal shell: backdrop, focus trap, focus
                          save/restore, Escape-stack membership, busy lock
       EnrollModal.tsx    enroll modal + pre-submit face-check chain

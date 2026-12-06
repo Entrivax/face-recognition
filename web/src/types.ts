@@ -151,14 +151,12 @@ export interface Config {
 
 // ---- people (repo-scoped) ----
 
-export interface PersonSummary {
+export interface PersonSummary extends PersonMeta {
 	id: string;
 	name: string;
 	photos: number;
 	embeddings: number;
 	thumb: string;
-	/** aliases (public metadata) — the list filter matches them and shows an aka hint */
-	aliases?: string[];
 }
 
 /** GET /api/repo?repo= — one repository's info + its people list. */

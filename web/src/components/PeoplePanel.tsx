@@ -4,14 +4,16 @@
 // offered follows the viewer's role in the selected repository — writers and
 // admins get enroll/rescan/remove, admins get the threshold slider (readers
 // see the current value as read-only text), compare is open to any
-// signed-in user. The filter matches names and aliases; when only an alias
-// matched, the row shows that alias ("aka") so the hit explains itself.
+// signed-in user. The fuzzy filter matches every person field except the
+// thumbnail URL; an alias match shows that alias ("aka") when the name did
+// not match, so the hit explains itself.
 // Data comes from the app store as signals (perms included); the dialogs
 // open through the modal service.
 
 import type { TargetedEvent } from "preact";
 import { useComputed, useSignal, useSignalEffect } from "@preact/signals";
 import { For, Show } from "@preact/signals/utils";
+import Fuse from "fuse.js";
 import { useApp } from "../appStore";
 import { useModals } from "../modalRegistry";
 import { Avatar } from "./Avatar";
@@ -44,17 +46,30 @@ export function PeoplePanel() {
 				: "No one enrolled yet.";
 	});
 
-	// Case- and diacritics-insensitive substring filter across names and
-	// aliases (foldText: "Émile" matches "emil"); when only an alias matched,
-	// the row displays it (aka) so the hit is explainable. An all-filtered-out
-	// list shows a hint row.
+	const fuse = useComputed(() => new Fuse(app.people.value, {
+		keys: [
+			"name", "photos", "embeddings", "aliases",
+			"birthdate.year", "birthdate.month", "birthdate.day",
+			"urls", "description",
+		],
+		includeMatches: true,
+		ignoreDiacritics: true,
+		ignoreLocation: true,
+		threshold: 0.4,
+	}));
+
+	// Fuzzy, case- and diacritics-insensitive filtering across every person
+	// field except the presentational thumbnail URL. An alias hit displays as
+	// aka unless the name directly matched; an incidental fuzzy name match
+	// must not hide a direct alias hit.
 	const filtered = useComputed(() => {
-		const q = foldText(query.value.trim());
+		const q = query.value.trim();
 		const people = app.people.value;
 		if (!q) return people.map((p) => ({ p, aka: null as string | null }));
-		return people.flatMap((p) => {
-			const m = rowMatch(p, q);
-			return m ? [{ p, aka: m.aka }] : [];
+		return fuse.value.search(q).map(({ item: p, matches }) => {
+			const directNameMatch = foldText(p.name).includes(foldText(q));
+			const alias = directNameMatch ? undefined : matches?.find((m) => m.key === "aliases")?.value;
+			return { p, aka: alias ?? null };
 		});
 	});
 	const noMatch = useComputed(() =>
@@ -153,7 +168,7 @@ export function PeoplePanel() {
 					placeholder="Filter people…"
 					autocomplete="off"
 					spellcheck={false}
-					aria-label="Filter people by name"
+					aria-label="Filter people"
 					value={query}
 					onInput={searchInput}
 				/>
@@ -192,20 +207,6 @@ export function PeoplePanel() {
 			</Show>
 		</aside>
 	);
-}
-
-/**
- * rowMatch reports how a row matches the (folded) query: null when it
- * doesn't match at all, {aka: null} when the name matched (nothing extra to
- * show), {aka: alias} when only an alias matched — the row then displays it.
- * (The name-match and no-match cases must be distinguishable: collapsing
- * them into one null filtered out every name-matched row.) Both sides are
- * folded (foldText), so matching is case- and diacritics-insensitive.
- */
-function rowMatch(p: PersonSummaryLike, q: string): { aka: string | null } | null {
-	if (foldText(p.name).includes(q)) return { aka: null };
-	const a = (p.aliases ?? []).find((al) => foldText(al).includes(q));
-	return a ? { aka: a } : null;
 }
 
 type PersonSummaryLike = import("../types").PersonSummary;

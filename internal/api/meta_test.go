@@ -148,16 +148,26 @@ func TestSetMetaRoundTrip(t *testing.T) {
 		t.Fatalf("meta not persisted: %d %+v", rec.Code, again.Aliases)
 	}
 	var list struct {
-		People []struct {
-			Name    string   `json:"name"`
-			Aliases []string `json:"aliases"`
-		} `json:"people"`
+		People []detailDoc `json:"people"`
 	}
 	if rec := getJSON(t, e.s, e.writer, "/api/repo?repo="+e.repoID, &list); rec.Code != http.StatusOK {
 		t.Fatalf("people list: got %d", rec.Code)
 	}
 	if len(list.People) != 1 || len(list.People[0].Aliases) != 2 {
 		t.Errorf("aliases missing from the list summary: %+v", list.People)
+	}
+	if len(list.People) == 1 {
+		summary := list.People[0]
+		if len(summary.URLs) != 1 || summary.URLs[0] != "https://example.org/a" {
+			t.Errorf("urls missing from the list summary: %+v", summary)
+		}
+		if summary.Birth == nil || summary.Birth.Year == nil || *summary.Birth.Year != 1965 ||
+			summary.Birth.Month == nil || *summary.Birth.Month != 3 || summary.Birth.Day == nil || *summary.Birth.Day != 2 {
+			t.Errorf("birthdate missing from the list summary: %+v", summary.Birth)
+		}
+		if summary.Description != "## Notes\n\n- born Alice" {
+			t.Errorf("description missing from the list summary: %q", summary.Description)
+		}
 	}
 
 	// Full-replace: an empty body clears everything.

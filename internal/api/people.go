@@ -34,29 +34,15 @@ func (s *Server) handleRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	people := s.db.PeopleByRepo(repoID)
-	type summary struct {
-		ID      string   `json:"id"`
-		Name    string   `json:"name"`
-		Photos  int      `json:"photos"`
-		Embeds  int      `json:"embeddings"`
-		Thumb   string   `json:"thumb"`
-		Aliases []string `json:"aliases,omitempty"`
-	}
-	out := make([]summary, 0, len(people))
+	out := make([]map[string]any, 0, len(people))
 	for _, p := range people {
-		var thumb string
+		doc := personDetailDoc(&p)
+		doc["embeddings"] = len(p.Photos)
+		doc["thumb"] = ""
 		if p.Thumb != "" {
-			thumb = thumbURL(p.ID, p.ThumbSrc)
+			doc["thumb"] = thumbURL(p.ID, p.ThumbSrc)
 		}
-		var aliases []string
-		if p.Meta != nil {
-			aliases = p.Meta.Aliases
-		}
-		out = append(out, summary{
-			ID: p.ID, Name: p.Name,
-			Photos: len(p.Photos), Embeds: len(p.Photos),
-			Thumb: thumb, Aliases: aliases,
-		})
+		out = append(out, doc)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": repo.ID, "name": repo.Name, "threshold": s.eng.Threshold(),
