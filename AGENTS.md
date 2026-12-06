@@ -207,7 +207,9 @@ export GOPATH=$PWD/.gopath GOMODCACHE=$PWD/.gomodcache GOCACHE=$PWD/.gocache \
 
 - **CGO is required** (`CGO_ENABLED=1`) and needs `gcc`. The ORT C header must
   exist in `third_party/onnxruntime` at build/test time — `make ort` fetches
-  it (needs network once). The shared library is **not linked at build time**:
+  it from the NuGet `microsoft.ml.onnxruntime` package (the GitHub release
+  archives are no longer reachable; needs network once, `ORT_URL` overridable).
+  The shared library is **not linked at build time**:
   the main package embeds it via `go:embed` (`ort_embed_*.go`; the pattern is
   relative to the repo root) and the first session extracts it to a per-version
   cache dir and dlopens it (`internal/onnxrt/embed.go`; fallbacks:
@@ -248,7 +250,7 @@ export GOPATH=$PWD/.gopath GOMODCACHE=$PWD/.gomodcache GOCACHE=$PWD/.gocache \
 ## Docker
 
 `Dockerfile` is multi-stage: (1) run `make ort` inside the image (reuses the
-Makefile recipe; ORT version pinned there), (2) build
+Makefile recipe; ORT version + NuGet source pinned there), (2) build
 the web UI with Vite (`node:22-bookworm-slim`, `npm ci && npm run build`),
 (3) build the CGO binary with `gcc`; the ORT tree is copied to
 `/src/third_party/onnxruntime` so the `go:embed` pattern in

@@ -13,13 +13,14 @@ BINARY  := recogn
 ORT_DIR := third_party/onnxruntime
 ORT_VER := 1.23.2
 
-# --- Linux (host) ORT -------------------------------------------------------
-ORT_TGZ := onnxruntime-linux-x64-$(ORT_VER).tgz
-ORT_URL := https://github.com/microsoft/onnxruntime/releases/download/v$(ORT_VER)/$(ORT_TGZ)
+# ORT comes from the NuGet CPU package (the GitHub release archives are no
+# longer reachable). One nupkg covers both targets: headers under
+# build/native/include, native libraries under runtimes/<os>-<arch>/native.
+# Override with `make ort ORT_URL=...` if the default is unreachable.
+ORT_PKG := microsoft.ml.onnxruntime.$(ORT_VER).nupkg
+ORT_URL ?= https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$(ORT_VER)/$(ORT_PKG)
 
 # --- Windows (cross-compile) ORT --------------------------------------------
-ORT_WIN_ZIP := onnxruntime-win-x64-$(ORT_VER).zip
-ORT_WIN_URL := https://github.com/microsoft/onnxruntime/releases/download/v$(ORT_VER)/$(ORT_WIN_ZIP)
 ORT_WIN_DIR := third_party/onnxruntime-win
 WIN_BINARY  := recogn.exe
 WIN_CC      := x86_64-w64-mingw32-gcc
@@ -63,12 +64,12 @@ build-windows: ort-win ui
 # Fetch the Windows ONNX Runtime C library + headers (for cross-compilation).
 ort-win:
 	@if [ ! -f $(ORT_WIN_DIR)/lib/onnxruntime.dll ]; then \
-	  echo "Downloading ONNX Runtime C $(ORT_VER) for Windows..."; \
-	  mkdir -p $(ORT_WIN_DIR) tmp; \
-	  curl -fSL -o tmp/$(ORT_WIN_ZIP) $(ORT_WIN_URL); \
-	  unzip -o tmp/$(ORT_WIN_ZIP) -d tmp; \
-	  mv tmp/onnxruntime-win-x64-$(ORT_VER)/include $(ORT_WIN_DIR)/include; \
-	  mv tmp/onnxruntime-win-x64-$(ORT_VER)/lib $(ORT_WIN_DIR)/lib; \
+	  echo "Downloading ONNX Runtime C $(ORT_VER) (NuGet) for Windows..."; \
+	  mkdir -p $(ORT_WIN_DIR)/include $(ORT_WIN_DIR)/lib tmp/nupkg; \
+	  curl -fSL -o tmp/$(ORT_PKG) $(ORT_URL); \
+	  unzip -oq tmp/$(ORT_PKG) -d tmp/nupkg; \
+	  cp tmp/nupkg/build/native/include/*.h $(ORT_WIN_DIR)/include/; \
+	  cp tmp/nupkg/runtimes/win-x64/native/*.dll $(ORT_WIN_DIR)/lib/; \
 	  rm -rf tmp; \
 	  echo "Windows ORT C ready in $(ORT_WIN_DIR)"; \
 	fi
@@ -88,12 +89,13 @@ vet:
 # Fetch the ONNX Runtime C library + headers (for the CGO backend).
 ort:
 	@if [ ! -f $(ORT_DIR)/lib/libonnxruntime.so ]; then \
-	  echo "Downloading ONNX Runtime C $(ORT_VER)..."; \
-	  mkdir -p $(ORT_DIR) tmp; \
-	  curl -fSL -o tmp/$(ORT_TGZ) $(ORT_URL); \
-	  tar xzf tmp/$(ORT_TGZ) -C tmp; \
-	  mv tmp/onnxruntime-linux-x64-$(ORT_VER)/include $(ORT_DIR)/include; \
-	  mv tmp/onnxruntime-linux-x64-$(ORT_VER)/lib $(ORT_DIR)/lib; \
+	  echo "Downloading ONNX Runtime C $(ORT_VER) (NuGet)..."; \
+	  mkdir -p $(ORT_DIR)/include $(ORT_DIR)/lib tmp/nupkg; \
+	  curl -fSL -o tmp/$(ORT_PKG) $(ORT_URL); \
+	  unzip -oq tmp/$(ORT_PKG) -d tmp/nupkg; \
+	  cp tmp/nupkg/build/native/include/*.h $(ORT_DIR)/include/; \
+	  cp tmp/nupkg/runtimes/linux-x64/native/libonnxruntime.so $(ORT_DIR)/lib/; \
+	  cp tmp/nupkg/runtimes/linux-x64/native/libonnxruntime_providers_shared.so $(ORT_DIR)/lib/; \
 	  rm -rf tmp; \
 	  echo "ORT C ready in $(ORT_DIR)"; \
 	fi

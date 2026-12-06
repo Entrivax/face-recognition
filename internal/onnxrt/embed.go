@@ -147,7 +147,7 @@ func repoLibFile() string {
 	if runtime.GOOS == "windows" {
 		return "onnxruntime.dll"
 	}
-	return "libonnxruntime.so.1.23.2"
+	return "libonnxruntime.so"
 }
 
 // extractLibrary makes the ORT shared library available as a real file and

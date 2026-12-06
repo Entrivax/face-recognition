@@ -27,11 +27,12 @@
 
 # ---- Stage 1: ONNX Runtime C library + headers ----------------------------
 # Reuses the repo's `make ort` recipe instead of duplicating the
-# download/extract steps here; the ORT version is pinned in the Makefile.
-# (tar + gzip ship with debian-slim; only make/curl/ca-certificates are added.)
+# download/extract steps here; the ORT version is pinned in the Makefile and
+# the source is the NuGet microsoft.ml.onnxruntime package.
+# (make/curl/unzip/ca-certificates are added; nothing else is needed.)
 FROM debian:bookworm-slim AS ort
 RUN apt-get update \
- && apt-get install -y --no-install-recommends make curl ca-certificates \
+ && apt-get install -y --no-install-recommends make curl unzip ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /ort
 COPY Makefile .

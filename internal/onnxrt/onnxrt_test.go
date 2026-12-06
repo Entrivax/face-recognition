@@ -263,7 +263,7 @@ func cosine(a, b []float32) float64 {
 // embedded library bytes are written to a cache dir and dlopen'd, and the
 // resulting runtime opens and runs a model identically to the file-path build.
 func TestRuntimeLoadAndExtract(t *testing.T) {
-	libPath := "../../third_party/onnxruntime/lib/libonnxruntime.so.1.23.2"
+	libPath := "../../third_party/onnxruntime/lib/libonnxruntime.so"
 	data, err := os.ReadFile(libPath)
 	if err != nil {
 		t.Skip("onnxruntime library not present; run `make ort`")
@@ -291,7 +291,7 @@ func TestRuntimeLoadAndExtract(t *testing.T) {
 // TestExtractLibraryFallbackDirs verifies extractLibrary writes to a writable
 // dir and returns a real file path even when the first candidate is unusable.
 func TestExtractLibraryFallbackDirs(t *testing.T) {
-	data, err := os.ReadFile("../../third_party/onnxruntime/lib/libonnxruntime.so.1.23.2")
+	data, err := os.ReadFile("../../third_party/onnxruntime/lib/libonnxruntime.so")
 	if err != nil {
 		t.Skip("onnxruntime library not present; run `make ort`")
 	}
@@ -314,7 +314,7 @@ func TestExtractLibraryFallbackDirs(t *testing.T) {
 // the embedded library bytes are written to a cache dir, dlopen'd, and the
 // resulting runtime opens and runs a model.
 func TestExtractAndLoadEmbeddedLibrary(t *testing.T) {
-	libPath := filepath.Join("..", "..", "third_party", "onnxruntime", "lib", "libonnxruntime.so.1.23.2")
+	libPath := filepath.Join("..", "..", "third_party", "onnxruntime", "lib", "libonnxruntime.so")
 	data, err := os.ReadFile(libPath)
 	if err != nil {
 		t.Skip("onnxruntime library not present; run `make ort`")
