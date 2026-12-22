@@ -51,6 +51,7 @@ internal/
   web/                 serves the embedded UI bundle (dist/ via go:embed)
 web/                   the web UI sources: Preact + TypeScript, built by Vite
   src/                 components, typed API client, styles
+mpv/recogn.lua         one-shot current-frame recognition for the mpv player
 third_party/onnxruntime/  ORT C header + libonnxruntime (via `make ort`)
 third_party/onnxruntime-win/  Windows ORT C header + onnxruntime.dll (via `make ort-win`)
 models/                det_10g.onnx, w600k_r50.onnx  (downloaded)
@@ -405,6 +406,48 @@ curl -s -H "Authorization: Bearer rk_..." \
 
 **Security notes**: over plain HTTP the password crosses the wire in
 cleartext — put a TLS reverse proxy in front for anything remote.
+
+### mpv: recognize the current frame
+
+`mpv/recogn.lua` adds one-shot face detection and recognition to the
+[mpv media player](https://mpv.io/). Press **Alt+R** to upload and recognize the
+current video frame, press it again to clear the result, and a third time to
+scan a fresh frame. Clearing while a request is pending cancels it; seeks and
+file changes also discard stale results. Known and unknown faces get numbered
+corner brackets and confidence labels that follow the video through resizing,
+fullscreen, and letterboxing.
+
+The script uses mpv's built-in Lua APIs and requires `curl` on `PATH` (or set
+`curl` to its full path). Install the files at:
+
+| Platform | Script | Configuration |
+|----------|--------|---------------|
+| Linux / macOS | `~/.config/mpv/scripts/recogn.lua` | `~/.config/mpv/script-opts/recogn.conf` |
+| Windows | `%APPDATA%\mpv\scripts\recogn.lua` | `%APPDATA%\mpv\script-opts\recogn.conf` |
+
+Minimal `recogn.conf` using a personal API key:
+
+```ini
+server=http://127.0.0.1:8080
+repo=repository-uuid
+api_key=rk_...
+```
+
+For read-only share-link access instead, omit `api_key` and set the full link;
+its repository is used automatically:
+
+```ini
+server=http://127.0.0.1:8080
+share_url=http://127.0.0.1:8080/share/repository-uuid/token
+```
+
+An API key takes precedence when both modes are configured. Optional settings
+are `timeout=30` (seconds), `hotkey=Alt+r` (empty disables the default binding),
+and `curl=curl`. Custom bindings can call `script-message recogn-toggle` and
+`script-message recogn-clear`.
+
+**Privacy**: each scan uploads the current frame to the configured recogn
+server. Use HTTPS through a reverse proxy when that server is not local.
 
 ## Expanding the database
 
