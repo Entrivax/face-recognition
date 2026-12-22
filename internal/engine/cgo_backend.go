@@ -30,6 +30,17 @@ var defaultConcurrency = func() int {
 	return n
 }()
 
+var defaultIntraOpThreads = func() int {
+	n := runtime.NumCPU() / 4
+	if n > 4 {
+		n = 4
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
+}()
+
 // DefaultConcurrency reports the default cap on parallel model Runs.
 func DefaultConcurrency() int { return defaultConcurrency }
 
@@ -39,9 +50,8 @@ func DefaultConcurrency() int { return defaultConcurrency }
 // libonnxruntime through CGO.
 //
 // Inference is bounded, not serialised: a slots semaphore admits up to
-// `concurrency` model Runs in parallel. This is safe because both sessions
-// were opened with intra-op threads = 1 (see onnxrt.c), so each Run executes
-// sequentially on the calling goroutine, and ORT's CPU execution provider is
+// `concurrency` model Runs in parallel. Intra-op CPU threading is configured
+// independently when the sessions open. ORT's CPU execution provider is
 // documented thread-safe for concurrent Run calls on one session (guarded by
 // TestConcurrentRunParity in internal/onnxrt). Only the Run itself holds a
 // slot; Go-side pre/post-processing stays outside the gate.
@@ -50,7 +60,9 @@ type cgoInferencer struct {
 	emb *onnxrt.Session
 	// slots is a buffered channel used as a counting semaphore: send to take
 	// a slot, receive to release. Capacity is the max concurrent Runs.
-	slots chan struct{}
+	slots       chan struct{}
+	detTensors  sync.Pool
+	faceTensors sync.Pool
 }
 
 // inferenceConcurrency validates a requested concurrency level: values <= 0
@@ -70,11 +82,21 @@ func inferenceConcurrency(n int) int {
 // default; values above maxConcurrency are clamped). detModel/embModel are
 // paths to the .onnx files.
 func newCGOInferencer(detModel, embModel string, concurrency int) (inferencer, error) {
-	det, err := onnxrt.Open(detModel)
+	return newCGOInferencerWithThreads(detModel, embModel, concurrency, 1)
+}
+
+func newCGOInferencerWithThreads(detModel, embModel string, concurrency, intraOpThreads int) (inferencer, error) {
+	if intraOpThreads < 1 {
+		intraOpThreads = defaultIntraOpThreads
+	}
+	if intraOpThreads > maxConcurrency {
+		intraOpThreads = maxConcurrency
+	}
+	det, err := onnxrt.OpenWithThreads(detModel, intraOpThreads)
 	if err != nil {
 		return nil, fmt.Errorf("detector: %w", err)
 	}
-	emb, err := onnxrt.Open(embModel)
+	emb, err := onnxrt.OpenWithThreads(embModel, intraOpThreads)
 	if err != nil {
 		det.Close()
 		return nil, fmt.Errorf("embedder: %w", err)
@@ -122,10 +144,15 @@ func (c *cgoInferencer) detect(imgBytes []byte) ([]Face, error) {
 // detectFromImage runs the detector on an already-decoded image, so callers
 // that also align faces from the same image (Recognize) decode only once.
 func (c *cgoInferencer) detectFromImage(src image.Image) ([]Face, error) {
-	lb, err := letterboxDetect(src)
+	tensor, _ := c.detTensors.Get().([]float32)
+	lb, err := letterboxDetectInto(src, tensor)
 	if err != nil {
+		if tensor != nil {
+			c.detTensors.Put(tensor)
+		}
 		return nil, err
 	}
+	defer c.detTensors.Put(lb.tensor)
 	outs, err := c.gatedRun(func() ([]onnxrt.Tensor, error) {
 		return c.det.Run(lb.tensor, []int64{1, 3, detInputSize, detInputSize})
 	})
@@ -143,7 +170,9 @@ func (c *cgoInferencer) detectFromImage(src image.Image) ([]Face, error) {
 }
 
 func (c *cgoInferencer) embedImage(aligned *image.NRGBA) ([]float32, error) {
-	tensor := preprocessFace(aligned)
+	tensor, _ := c.faceTensors.Get().([]float32)
+	tensor = preprocessFaceInto(aligned, tensor)
+	defer c.faceTensors.Put(tensor)
 	outs, err := c.gatedRun(func() ([]onnxrt.Tensor, error) {
 		return c.emb.Run(tensor, []int64{1, 3, 112, 112})
 	})

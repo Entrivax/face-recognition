@@ -2,6 +2,17 @@ package config
 
 import "testing"
 
+func TestIntraOpThreadsFromEnv(t *testing.T) {
+	t.Setenv("RECOGN_ORT_THREADS", "2")
+	if got := Default().IntraOpThreads; got != 2 {
+		t.Fatalf("IntraOpThreads = %d, want 2", got)
+	}
+	t.Setenv("RECOGN_ORT_THREADS", "")
+	if got := Default().IntraOpThreads; got != 0 {
+		t.Fatalf("default IntraOpThreads = %d, want automatic", got)
+	}
+}
+
 // TestTrustedProxyCIDRsFromEnv covers the M4 config plumbing: the opt-in
 // trusted-proxy CIDR list travels verbatim (comma-separated) and defaults to
 // empty (peer-keyed rate limiting, XFF untrusted).

@@ -107,15 +107,22 @@ type Engine struct {
 // threshold. It returns an error if the models cannot be loaded. The number
 // of parallel inference streams defaults to DefaultConcurrency.
 func New(detModel, embModel string, thresh float64) (*Engine, error) {
-	return NewWithConcurrency(detModel, embModel, thresh, defaultConcurrency)
+	return NewWithConcurrencyAndThreads(detModel, embModel, thresh, defaultConcurrency, defaultIntraOpThreads)
 }
 
 // NewWithConcurrency creates an Engine backed by the in-process
 // CGO/ONNX-Runtime inferencer, allowing at most concurrency parallel model
-// Runs (<=0 selects the default). Use it to trade CPU cores for request
-// throughput; see DefaultConcurrency and config.RECOGN_CONCURRENCY.
+// Runs (<=0 selects the default), each using one intra-op thread. Use it to
+// trade CPU cores for request throughput; see DefaultConcurrency and
+// config.RECOGN_CONCURRENCY.
 func NewWithConcurrency(detModel, embModel string, thresh float64, concurrency int) (*Engine, error) {
-	inf, err := newCGOInferencer(detModel, embModel, concurrency)
+	return NewWithConcurrencyAndThreads(detModel, embModel, thresh, concurrency, 1)
+}
+
+// NewWithConcurrencyAndThreads configures both parallel model Runs and the
+// CPU threads within each Run. Non-positive values select their defaults.
+func NewWithConcurrencyAndThreads(detModel, embModel string, thresh float64, concurrency, intraOpThreads int) (*Engine, error) {
+	inf, err := newCGOInferencerWithThreads(detModel, embModel, concurrency, intraOpThreads)
 	if err != nil {
 		return nil, err
 	}
@@ -614,8 +621,7 @@ func resizeBilinear(src image.Image, w, h int) *image.NRGBA {
 		return dst
 	}
 	// The source type is checked once per call; the generic fallback keeps the
-	// original per-pixel At/Set path for every other source type (e.g.
-	// *image.YCbCr from JPEG), whose semantics must not change.
+	// original per-pixel At/Set path for every other source type.
 	switch s := src.(type) {
 	case *image.NRGBA:
 		// Identical fx/fy arithmetic to the generic loop; only the per-sample
@@ -638,6 +644,17 @@ func resizeBilinear(src image.Image, w, h int) *image.NRGBA {
 			for x := 0; x < w; x++ {
 				fx := (float64(x)+0.5)*float64(sw)/float64(w) - 0.5 + float64(sb.Min.X)
 				c := bilinearRGBA(s, sb, fx, fy)
+				setNRGBA8(dst.Pix[di:di+4:di+4], c)
+				di += 4
+			}
+		}
+	case *image.YCbCr:
+		for y := 0; y < h; y++ {
+			fy := (float64(y)+0.5)*float64(sh)/float64(h) - 0.5 + float64(sb.Min.Y)
+			di := y * dst.Stride
+			for x := 0; x < w; x++ {
+				fx := (float64(x)+0.5)*float64(sw)/float64(w) - 0.5 + float64(sb.Min.X)
+				c := bilinearYCbCr(s, sb, fx, fy)
 				setNRGBA8(dst.Pix[di:di+4:di+4], c)
 				di += 4
 			}
@@ -738,8 +755,7 @@ func affineWarp(src image.Image, m [2][3]float64, w, h int) *image.NRGBA {
 	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
 	sb := src.Bounds()
 	// Source type checked once per call; the generic fallback keeps the
-	// original per-pixel At/Set path for other source types (e.g. *image.YCbCr
-	// from JPEG), whose semantics must not change.
+	// original per-pixel At/Set path for other source types.
 	switch s := src.(type) {
 	case *image.NRGBA:
 		for y := 0; y < h; y++ {
@@ -759,6 +775,17 @@ func affineWarp(src image.Image, m [2][3]float64, w, h int) *image.NRGBA {
 				fx := m[0][0]*float64(x) + m[0][1]*float64(y) + m[0][2]
 				fy := m[1][0]*float64(x) + m[1][1]*float64(y) + m[1][2]
 				c := bilinearRGBA(s, sb, fx, fy)
+				setNRGBA8(dst.Pix[di:di+4:di+4], c)
+				di += 4
+			}
+		}
+	case *image.YCbCr:
+		for y := 0; y < h; y++ {
+			di := y * dst.Stride
+			for x := 0; x < w; x++ {
+				fx := m[0][0]*float64(x) + m[0][1]*float64(y) + m[0][2]
+				fy := m[1][0]*float64(x) + m[1][1]*float64(y) + m[1][2]
+				c := bilinearYCbCr(s, sb, fx, fy)
 				setNRGBA8(dst.Pix[di:di+4:di+4], c)
 				di += 4
 			}
@@ -849,9 +876,18 @@ func sampleRGBA(s *image.RGBA, b image.Rectangle, x, y int) [4]float64 {
 	}
 }
 
+func sampleYCbCr(s *image.YCbCr, b image.Rectangle, x, y int) [4]float64 {
+	if x < b.Min.X || y < b.Min.Y || x >= b.Max.X || y >= b.Max.Y {
+		return [4]float64{}
+	}
+	c := s.YCbCrAt(x, y)
+	r, g, bl, a := c.RGBA()
+	return [4]float64{float64(r) / 257, float64(g) / 257, float64(bl) / 257, float64(a) / 257}
+}
+
 // blendBilinear lerps the four bilinear corner samples and clamps to 8 bits.
-// The specialised bilinearNRGBA/bilinearRGBA share it; the operations and their
-// order are identical to the lerp closure inside bilinear().
+// The typed bilinear helpers share it; the operations and their order are
+// identical to the lerp closure inside bilinear().
 func blendBilinear(s00, s10, s01, s11 [4]float64, dx, dy float64) color8 {
 	lerp := func(v00, v10, v01, v11 float64) float64 {
 		top := v00*(1-dx) + v10*dx
@@ -894,6 +930,20 @@ func bilinearRGBA(s *image.RGBA, b image.Rectangle, fx, fy float64) color8 {
 	return blendBilinear(
 		sampleRGBA(s, b, x0, y0), sampleRGBA(s, b, x1, y0),
 		sampleRGBA(s, b, x0, y1), sampleRGBA(s, b, x1, y1),
+		dx, dy,
+	)
+}
+
+func bilinearYCbCr(s *image.YCbCr, b image.Rectangle, fx, fy float64) color8 {
+	x0 := int(math.Floor(fx))
+	y0 := int(math.Floor(fy))
+	x1 := x0 + 1
+	y1 := y0 + 1
+	dx := fx - float64(x0)
+	dy := fy - float64(y0)
+	return blendBilinear(
+		sampleYCbCr(s, b, x0, y0), sampleYCbCr(s, b, x1, y0),
+		sampleYCbCr(s, b, x0, y1), sampleYCbCr(s, b, x1, y1),
 		dx, dy,
 	)
 }

@@ -49,6 +49,21 @@ func alphaGradientRGBA(w, h int) *image.RGBA {
 	return img
 }
 
+func gradientYCbCr(w, h int, ratio image.YCbCrSubsampleRatio) *image.YCbCr {
+	img := image.NewYCbCr(image.Rect(0, 0, w, h), ratio)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := img.YOffset(x, y)
+			img.Y[i] = uint8((x*17 + y*11) % 256)
+		}
+	}
+	for i := range img.Cb {
+		img.Cb[i] = uint8((i*13 + 29) % 256)
+		img.Cr[i] = uint8((i*7 + 101) % 256)
+	}
+	return img
+}
+
 // cropGeneric is the original cropImage body: per-pixel At/Set copy.
 func cropGeneric(src image.Image, r image.Rectangle) *image.NRGBA {
 	dst := image.NewNRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
@@ -128,6 +143,7 @@ func TestCropImageFastPathsExact(t *testing.T) {
 
 func TestResizeBilinearFastPathsExact(t *testing.T) {
 	sub := alphaGradientNRGBA(31, 25).SubImage(image.Rect(3, 5, 28, 22)).(*image.NRGBA)
+	ycbcrSub := gradientYCbCr(31, 25, image.YCbCrSubsampleRatio420).SubImage(image.Rect(3, 5, 28, 22))
 	cases := []struct {
 		name string
 		src  image.Image
@@ -135,13 +151,19 @@ func TestResizeBilinearFastPathsExact(t *testing.T) {
 		{"nrgba", alphaGradientNRGBA(23, 17)},
 		{"nrgba subimage", sub},
 		{"rgba", alphaGradientRGBA(19, 13)},
+		{"ycbcr 444", gradientYCbCr(23, 17, image.YCbCrSubsampleRatio444)},
+		{"ycbcr 422", gradientYCbCr(23, 17, image.YCbCrSubsampleRatio422)},
+		{"ycbcr 420", gradientYCbCr(23, 17, image.YCbCrSubsampleRatio420)},
+		{"ycbcr subimage", ycbcrSub},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := resizeBilinear(c.src, 37, 29)
-			want := resizeGeneric(c.src, 37, 29)
-			if !nrgbaPixEqual(got, want) {
-				t.Fatalf("fast path differs from generic bilinear+Set path")
+			for _, size := range []image.Point{{X: 37, Y: 29}, {X: 11, Y: 7}} {
+				got := resizeBilinear(c.src, size.X, size.Y)
+				want := resizeGeneric(c.src, size.X, size.Y)
+				if !nrgbaPixEqual(got, want) {
+					t.Fatalf("fast path differs from generic bilinear+Set path at %v", size)
+				}
 			}
 		})
 	}
@@ -155,6 +177,9 @@ func TestAffineWarpFastPathsExact(t *testing.T) {
 	}{
 		{"nrgba", alphaGradientNRGBA(29, 21)},
 		{"rgba", alphaGradientRGBA(25, 17)},
+		{"ycbcr 444", gradientYCbCr(29, 21, image.YCbCrSubsampleRatio444)},
+		{"ycbcr 422", gradientYCbCr(29, 21, image.YCbCrSubsampleRatio422)},
+		{"ycbcr 420", gradientYCbCr(29, 21, image.YCbCrSubsampleRatio420)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

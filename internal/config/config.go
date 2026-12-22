@@ -30,6 +30,9 @@ type Config struct {
 	// (enrollment scan, CLI recognize, multi-upload). 0 = auto
 	// (DefaultConcurrency in internal/engine).
 	Concurrency int
+	// IntraOpThreads is the number of CPU threads inside each ONNX Runtime Run.
+	// 0 selects the engine's CPU-aware default.
+	IntraOpThreads int
 
 	// SessionTTL is the (sliding) lifetime of a login session cookie
 	// (RECOGN_SESSION_TTL duration; default 24h).
@@ -56,6 +59,7 @@ func Default() Config {
 		Addr:      envOr("RECOGN_ADDR", ":8080"),
 	}
 	cfg.Concurrency = envInt("RECOGN_CONCURRENCY", 0)
+	cfg.IntraOpThreads = envInt("RECOGN_ORT_THREADS", 0)
 	cfg.DBPath = filepath.Join(cfg.DataDir, "faces.db")
 
 	// Auth settings (accounts live in data/users.db; see internal/users).

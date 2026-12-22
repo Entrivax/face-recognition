@@ -169,8 +169,10 @@ Makefile, README.md, scripts/dataset-test.sh
 `engine.Engine` talks to an unexported `inferencer` interface
 (`detect` / `embedImage` / `embedBatch` / `ping` / `close`). The production
 impl is `cgoInferencer`. `engine.New(detModel, embModel, thresh)` builds it
-with the default concurrency; `engine.NewWithConcurrency(..., concurrency)`
-bounds the parallel model Runs; `engine.NewWithInferencer` is for tests. Keep
+with the default concurrency and intra-op thread count;
+`engine.NewWithConcurrency(..., concurrency)` bounds parallel Runs with one
+intra-op thread; `engine.NewWithConcurrencyAndThreads(..., concurrency, threads)`
+configures both; `engine.NewWithInferencer` is for tests. Keep
 inference behind this seam. `embedBatch` embeds N aligned faces by fanning
 per-face Runs across the concurrency gate — **never** batch them into one
 [N,3,112,112] Run: although ArcFace's input batch dim is dynamic, this
@@ -448,12 +450,14 @@ command hits a permission error.
     index.html and GETs it — adding a local asset is covered automatically.
 - The engine is safe for concurrent use. CGO inference is bounded, not
   serialised: a semaphore in `cgoInferencer` admits up to
-  `RECOGN_CONCURRENCY` (default `min(NumCPU, 4)`) parallel model Runs — safe
-  because each session uses intra-op threads = 1 (Runs execute on the calling
-  goroutine) and ORT's CPU execution provider is thread-safe for concurrent
-  Runs on one session, enforced by `TestConcurrentRunParity` (run
-  `make test-race` after touching anything parallel). Only the Run holds a
-  slot; Go-side pre/post-processing stays outside the gate. Slot release is
+  `RECOGN_CONCURRENCY` (default `min(NumCPU, 4)`) parallel model Runs. Each Run
+  uses `RECOGN_ORT_THREADS` intra-op CPU threads (default
+  `min(4, max(1, NumCPU/4))`; on an 8-core host, 4 Runs × 2 threads). ORT's
+  CPU execution provider is thread-safe for concurrent Runs on one session,
+  enforced by `TestConcurrentRunParity`; `TestCGOIntraOpThreadParity` pins
+  one-vs-two-thread output parity (run `make test-race` after touching
+  anything parallel). Only the Run holds a slot; Go-side pre/post-processing
+  stays outside the gate. Slot release is
   deferred (`gatedRun`), so a panic inside a Run cannot leak its slot and
   wedge all inference (pinned by `TestGateSlotReleasedOnPanic`). `close()` drains
   every slot before closing the sessions.
@@ -583,9 +587,10 @@ command hits a permission error.
   the next rescan would silently re-enroll the person. The response reports
   `"folder_removed"` (false when the folder couldn't be removed).
 - **onnxrt memory discipline**: every `OrtValue`/buffer allocated in the C shim
-  is freed (tensor data via `ort_free`, sessions via `ort_close`). If you extend
-  the shim, keep the ownership rules in `onnxrt.h` accurate and re-run the
-  repeated-run test (`internal/onnxrt/onnxrt_test.go`) to catch leaks.
+  is freed (Run outputs and their borrowed tensor data via `ort_release_run`
+  after the Go copy, sessions via `ort_close`). If you extend the shim, keep
+  the ownership rules in `onnxrt.h` accurate and re-run the repeated-run test
+  (`internal/onnxrt/onnxrt_test.go`) to catch leaks.
 
 ## Known limitations / possible next tasks
 

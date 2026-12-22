@@ -44,6 +44,10 @@ func preprocessDetect(imgBytes []byte) (*detLetterbox, error) {
 // image, so callers that also align faces can decode the bytes only once
 // (mirrors alignFaceFromImage on the alignment side).
 func letterboxDetect(src image.Image) (*detLetterbox, error) {
+	return letterboxDetectInto(src, nil)
+}
+
+func letterboxDetectInto(src image.Image, tensor []float32) (*detLetterbox, error) {
 	b := src.Bounds()
 	origW, origH := b.Dx(), b.Dy()
 	if origW == 0 || origH == 0 {
@@ -69,11 +73,27 @@ func letterboxDetect(src image.Image) (*detLetterbox, error) {
 	const inv = 1.0 / 128.0
 	const mean = 127.5
 	padVal := float32((0.0 - mean) * inv)
-	tensor := make([]float32, 3*detInputSize*detInputSize)
-	for i := range tensor {
-		tensor[i] = padVal
+	tensorLen := 3 * detInputSize * detInputSize
+	if cap(tensor) < tensorLen {
+		tensor = make([]float32, tensorLen)
+	} else {
+		tensor = tensor[:tensorLen]
 	}
 	plane := detInputSize * detInputSize
+	for channel := 0; channel < 3; channel++ {
+		base := channel * plane
+		for y := 0; y < newH; y++ {
+			for x := newW; x < detInputSize; x++ {
+				tensor[base+y*detInputSize+x] = padVal
+			}
+		}
+		for y := newH; y < detInputSize; y++ {
+			start := base + y*detInputSize
+			for x := 0; x < detInputSize; x++ {
+				tensor[start+x] = padVal
+			}
+		}
+	}
 	// resized is always *image.NRGBA (resizeBilinear's output type), so read
 	// its Pix bytes directly instead of going through resized.At().RGBA().
 	// Exactness: for opaque pixels (A==0xff) NRGBA.RGBA() returns v8*0x101 and
@@ -112,11 +132,20 @@ func letterboxDetect(src image.Image) (*detLetterbox, error) {
 // preprocessFace builds the 1x3x112x112 CHW float tensor for ArcFace from an
 // already-aligned 112x112 image.
 func preprocessFace(aligned *image.NRGBA) []float32 {
+	return preprocessFaceInto(aligned, nil)
+}
+
+func preprocessFaceInto(aligned *image.NRGBA, tensor []float32) []float32 {
 	const inv = 1.0 / 127.5
 	const mean = 127.5
 	const size = 112
 	plane := size * size
-	tensor := make([]float32, 3*plane)
+	tensorLen := 3 * plane
+	if cap(tensor) < tensorLen {
+		tensor = make([]float32, tensorLen)
+	} else {
+		tensor = tensor[:tensorLen]
+	}
 	b := aligned.Bounds()
 	// The aligned input is exactly size x size (affineWarp / resizeBilinear
 	// output), so read its Pix bytes directly — byte-exact versus the generic

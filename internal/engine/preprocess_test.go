@@ -164,6 +164,19 @@ func BenchmarkResizeBilinear(b *testing.B) {
 	}
 }
 
+func BenchmarkResizeBilinearYCbCr(b *testing.B) {
+	imgBytes := benchPhotoJPEG(b, 1024, 768)
+	src, _, err := image.Decode(bytes.NewReader(imgBytes))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		resizeBilinear(src, 640, 480)
+	}
+}
+
 // BenchmarkAffineWarp112 covers the Umeyama backward warp that renders one
 // aligned 112x112 face crop.
 func BenchmarkAffineWarp112(b *testing.B) {

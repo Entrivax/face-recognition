@@ -65,12 +65,20 @@ func lastErr() error {
 // library is loaded first if it is not loaded yet (embedded copy, or the
 // fallback chain in embed.go for builds without an embedded library).
 func Open(path string) (*Session, error) {
+	return OpenWithThreads(path, 1)
+}
+
+// OpenWithThreads loads a model with the requested number of intra-op CPU threads.
+func OpenWithThreads(path string, intraOpThreads int) (*Session, error) {
+	if intraOpThreads < 1 {
+		return nil, fmt.Errorf("intra-op threads must be positive")
+	}
 	if err := ensureRuntime(); err != nil {
 		return nil, err
 	}
 	cpath := C.CString(path)
 	defer C.free(unsafe.Pointer(cpath))
-	s := C.ort_open(cpath)
+	s := C.ort_open(cpath, C.int(intraOpThreads))
 	if s == nil {
 		return nil, fmt.Errorf("open %s: %w", path, lastErr())
 	}
@@ -145,8 +153,8 @@ func (s *Session) Run(input []float32, shape []int64) ([]Tensor, error) {
 	if outputs == nil || nOutputs == 0 {
 		return nil, errors.New("run produced no outputs")
 	}
-	// Free the C outputs array when done; each tensor's data is copied out first.
-	defer C.ort_free(unsafe.Pointer(outputs))
+	// Copy each tensor before releasing its ORT value and the outputs array.
+	defer C.ort_release_run(outputs, nOutputs)
 
 	count := int(nOutputs)
 	carr := unsafe.Slice(outputs, count)
@@ -154,16 +162,13 @@ func (s *Session) Run(input []float32, shape []int64) ([]Tensor, error) {
 	for i := 0; i < count; i++ {
 		ct := carr[i]
 		n := int(ct.count)
-		// Copy data out of the C buffer, then free the C buffer. C.float and
-		// float32 are identical in memory, so we reinterpret the source slice.
+		// C.float and float32 are identical in memory, so we reinterpret the
+		// borrowed ORT buffer before the deferred release.
 		var data []float32
 		if n > 0 && ct.data != nil {
 			data = make([]float32, n)
 			src := unsafe.Slice((*C.float)(ct.data), n)
 			copy(data, *(*[]float32)(unsafe.Pointer(&src)))
-		}
-		if ct.data != nil {
-			C.ort_free(unsafe.Pointer(ct.data))
 		}
 		nd := int(ct.ndim)
 		dims := make([]int64, nd)

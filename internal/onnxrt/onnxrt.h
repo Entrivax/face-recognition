@@ -19,10 +19,11 @@ extern "C" {
 typedef struct ort_session ort_session;
 
 // One output tensor produced by ort_run, laid out for easy Go consumption.
-// `data` points to a freshly malloc'd float buffer of `count` elements that
-// the CALLER owns and must release with ort_free.
+// `data` is borrowed from the ORT value in `value`; both remain valid until
+// ort_release_run releases the containing outputs array.
 typedef struct {
-  float*  data;    // owned by caller; free with ort_free
+  float*  data;    // borrowed ORT-owned float buffer
+  void*   value;   // owned OrtValue, released by ort_release_run
   int64_t count;   // number of float elements
   int64_t ndim;    // number of dimensions
   int64_t dims[8]; // shape (up to 8 dims)
@@ -41,24 +42,25 @@ int  ort_runtime_load(const char* path);
 // Requires a successful ort_runtime_load first. Returns 0 on success.
 int  ort_global_init(void);
 
-// Create a session for the model at `path`. Returns NULL on failure.
-ort_session* ort_open(const char* path);
+// Create a session for the model at `path` with the requested number of
+// intra-op CPU threads. Returns NULL on failure.
+ort_session* ort_open(const char* path, int intra_op_threads);
 
 // Run the model.
 //   input      : float buffer (row-major), owned by caller, not modified.
 //   input_dims : shape of the input tensor.
 //   input_ndim : number of input dims.
-//   outputs    : out-param, set to a malloc'd array of ort_tensor (caller frees
-//                the array with ort_free and each tensor's data with ort_free).
+//   outputs    : out-param, set to a malloc'd array of ort_tensor (caller
+//                releases the array and its ORT values with ort_release_run).
 //   n_outputs  : set to the number of outputs.
 // Returns 0 on success.
 int ort_run_f32(ort_session* s,
                 const float* input, const int64_t* input_dims, int64_t input_ndim,
                 ort_tensor** outputs, int64_t* n_outputs);
 
-// Free a buffer previously returned by ort_run_f32 (tensor data or the
-// outputs array). Safe on NULL.
-void ort_free(void* p);
+// Release an outputs array returned by ort_run_f32 and every ORT value in it.
+// Safe on NULL.
+void ort_release_run(ort_tensor* outputs, int64_t n_outputs);
 
 // Destroy a session created by ort_open. Safe on NULL.
 void ort_close(ort_session* s);

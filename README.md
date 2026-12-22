@@ -543,14 +543,15 @@ details document is served to readers at `GET /api/people/{name}` and written
   photo's embedding and matches against the best.
 - **Concurrency** — inference is *bounded*, not serialised: up to
   `RECOGN_CONCURRENCY` model Runs execute in parallel on the ORT sessions
-  (safe because each session runs with intra-op threads = 1, and ORT's CPU
-  execution provider is thread-safe for concurrent Runs — verified by
-  `TestConcurrentRunParity`). Multi-face photos embed their faces through
+  (ORT's CPU execution provider is thread-safe for concurrent Runs — verified
+  by `TestConcurrentRunParity`). Multi-face photos embed their faces through
   `embedBatch`, which fans per-face Runs across that gate (tensor batching is
   intentionally *not* used: the ArcFace export's BatchNormalization couples
   faces within a batch, see `TestRunBatchEmbedder`). Batch jobs (enrollment
   scan, CLI recognize, multi-upload) fan out over the same worker budget; the
   HTTP layer is concurrent and the DB saves are atomic.
-  `RECOGN_CONCURRENCY` defaults to `min(NumCPU, 4)`; set it to `1` to restore
-  strictly serial inference.
+  `RECOGN_CONCURRENCY` defaults to `min(NumCPU, 4)`. `RECOGN_ORT_THREADS`
+  controls CPU threads inside each Run and defaults to
+  `min(4, max(1, NumCPU/4))`; set both to `1` for strictly serial,
+  single-threaded inference.
 - **No GPU required** — everything runs on CPU via the ONNX Runtime C library.

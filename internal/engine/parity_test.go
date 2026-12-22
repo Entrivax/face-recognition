@@ -15,12 +15,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
 )
 
-func datasetImages(t *testing.T) []string {
+func datasetImages(t testing.TB) []string {
 	t.Helper()
 	// The people/ root holds person folders either directly (legacy flat
 	// layout, before `recogn repo import`) or one level down inside
@@ -278,5 +279,58 @@ func TestCGOBatchedEmbedParity(t *testing.T) {
 	// Empty batch is a no-op, not an error.
 	if out, err := inf.embedBatch(nil); err != nil || len(out) != 0 {
 		t.Errorf("embedBatch(nil) = (%v, %v), want (empty, nil)", out, err)
+	}
+}
+
+func TestCGOIntraOpThreadParity(t *testing.T) {
+	if os.Getenv("RECOGN_DATASET") == "" {
+		t.Skip("set RECOGN_DATASET=1 to run the intra-op parity test")
+	}
+	const det = "../../models/det_10g.onnx"
+	const emb = "../../models/w600k_r50.onnx"
+	imgs := datasetImages(t)
+	if len(imgs) == 0 {
+		t.Skip("no dataset images found")
+	}
+	img, err := os.ReadFile(imgs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng1, err := NewWithConcurrencyAndThreads(det, emb, 0.45, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng1.Close()
+	eng2, err := NewWithConcurrencyAndThreads(det, emb, 0.45, 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng2.Close()
+
+	faces1, err := eng1.Detect(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	faces2, err := eng2.Detect(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(faces1, faces2) {
+		t.Fatal("detector outputs differ between one and two intra-op threads")
+	}
+	face, ok := LargestFace(faces1)
+	if !ok {
+		t.Skip("benchmark image has no face")
+	}
+	emb1, err := eng1.EmbedFace(img, face)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emb2, err := eng2.EmbedFace(img, face)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !float32SlicesEqual(emb1, emb2) {
+		t.Fatal("embeddings differ between one and two intra-op threads")
 	}
 }

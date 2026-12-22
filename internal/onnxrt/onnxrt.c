@@ -6,14 +6,13 @@
 //     as shareable across sessions).
 //   - Each ort_session owns its OrtSession plus cached name strings and the
 //     OrtMemoryInfo; freed by ort_close.
-//   - ort_run_f32 mallocs the outputs array and each tensor's data buffer; the
-//     caller frees both via ort_free.
+//   - ort_run_f32 mallocs the outputs array and retains each OrtValue; the
+//     caller releases both via ort_release_run after copying the tensor data.
 #include "onnxrt.h"
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -166,15 +165,14 @@ struct ort_session {
   int64_t        n_outputs;
 };
 
-ort_session* ort_open(const char* path) {
+ort_session* ort_open(const char* path, int intra_op_threads) {
   if (ort_global_init() != 0) return NULL;
 
   OrtSessionOptions* opts = NULL;
   OrtStatus* st = g_api->CreateSessionOptions(&opts);
   if (check_status(st, "CreateSessionOptions")) return NULL;
-  // Deterministic, single-stream CPU inference.
   OrtStatus* st_opt;
-  st_opt = g_api->SetIntraOpNumThreads(opts, 1);
+  st_opt = g_api->SetIntraOpNumThreads(opts, intra_op_threads);
   if (st_opt) g_api->ReleaseStatus(st_opt);
   st_opt = g_api->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_ALL);
   if (st_opt) g_api->ReleaseStatus(st_opt);
@@ -262,7 +260,12 @@ void ort_close(ort_session* s) {
   free(s);
 }
 
-void ort_free(void* p) { free(p); }
+void ort_release_run(ort_tensor* outputs, int64_t n_outputs) {
+  if (!outputs) return;
+  for (int64_t i = 0; i < n_outputs; i++)
+    if (outputs[i].value) g_api->ReleaseValue((OrtValue*)outputs[i].value);
+  free(outputs);
+}
 
 // --------------------------------------------------------------------------
 // Run
@@ -335,16 +338,11 @@ int ort_run_f32(ort_session* s,
     st = g_api->GetTensorMutableData(out_vals[i], &raw);
     if (check_status(st, "GetTensorMutableData")) goto fail;
 
-    float* buf = (float*)malloc(elem_count * sizeof(float));
-    if (!buf) { set_err("%s", "out of memory"); goto fail; }
-    memcpy(buf, raw, elem_count * sizeof(float));
-
-    arr[i].data = buf;
+    arr[i].data = (float*)raw;
+    arr[i].value = out_vals[i];
     arr[i].count = (int64_t)elem_count;
     arr[i].ndim = (int64_t)ndim;
     for (int64_t d = 0; d < (int64_t)ndim; d++) arr[i].dims[d] = dims[d];
-
-    g_api->ReleaseValue(out_vals[i]);
   }
 
   free(out_vals);
@@ -354,7 +352,6 @@ int ort_run_f32(ort_session* s,
 
 fail:
   for (int64_t i = 0; i < s->n_outputs; i++) {
-    if (arr[i].data) free(arr[i].data);
     if (out_vals[i]) g_api->ReleaseValue(out_vals[i]);
   }
   free(arr);

@@ -203,7 +203,8 @@ func autoDownloadEnabled() bool {
 
 // openEngine builds the engine + DB and loads identities into the engine.
 // Inference runs in-process via CGO + the ONNX Runtime C API, with at most
-// cfg.Concurrency (default engine.DefaultConcurrency) model Runs in parallel.
+// cfg.Concurrency (default engine.DefaultConcurrency) model Runs in parallel
+// and cfg.IntraOpThreads CPU threads per Run.
 //
 // Threshold precedence: an explicit --threshold flag wins; otherwise the value
 // persisted in the DB (set via POST /api/config or the UI slider); otherwise
@@ -234,7 +235,7 @@ func openEngine(cfg config.Config, thresholdSet bool) (*engine.Engine, *db.DB, e
 	if err := engine.CheckModels(cfg.DetModelPath(), cfg.EmbModelPath()); err != nil {
 		return nil, nil, err
 	}
-	eng, err := engine.NewWithConcurrency(cfg.DetModelPath(), cfg.EmbModelPath(), cfg.Threshold, cfg.Concurrency)
+	eng, err := engine.NewWithConcurrencyAndThreads(cfg.DetModelPath(), cfg.EmbModelPath(), cfg.Threshold, cfg.Concurrency, cfg.IntraOpThreads)
 	if err != nil {
 		return nil, nil, fmt.Errorf("init inference backend: %w", err)
 	}
